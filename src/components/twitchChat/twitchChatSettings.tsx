@@ -19,6 +19,10 @@ export default class TwitchChatSettings extends React.Component<IProps> {
 		twitchChatConfig.setChannelDraft(e.target.value);
 	};
 
+	private onYoutubeChannelChange = (e: ChangeEvent<HTMLInputElement>) => {
+		twitchChatConfig.setYoutubeChannelDraft(e.target.value);
+	};
+
 	private onBotListChange = (e: ChangeEvent<HTMLInputElement>) => {
 		twitchChatConfig.setBotListDraft(e.target.value);
 	};
@@ -27,6 +31,14 @@ export default class TwitchChatSettings extends React.Component<IProps> {
 	private commitChannel = () => {
 		if (twitchChatConfig.commitChannel()) {
 			this.props.settings.subSettings.twitchChannel.enabled = false;
+			this.props.onSave();
+		}
+	};
+
+	@action
+	private commitYoutubeChannel = () => {
+		if (twitchChatConfig.commitYoutubeChannel()) {
+			this.props.settings.subSettings.youtubeChannel.enabled = false;
 			this.props.onSave();
 		}
 	};
@@ -95,6 +107,18 @@ export default class TwitchChatSettings extends React.Component<IProps> {
 					config.editChannel,
 					this.onChannelChange,
 					this.commitChannel
+				);
+			}
+			if (subId === 'youtubeChannel' && subSettings.youtubeChannel.enabled) {
+				return this.renderInput(
+					subId,
+					config.youtubeChannelEdit
+						? config.youtubeChannelDraft
+						: `${_('Current YouTube Channel:')} ${config.youtubeChannel || '-'} - ${_('Click here to change')}`,
+					'channel_name_or_@handle',
+					config.editYoutubeChannel,
+					this.onYoutubeChannelChange,
+					this.commitYoutubeChannel
 				);
 			}
 			if (subId === 'editBotList' && subSettings.editBotList.enabled) {

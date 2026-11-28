@@ -50,7 +50,6 @@ class RequestLimiterTests(unittest.TestCase):
             allowed, retry_after = limiter.allow("127.0.0.1")
             self.assertFalse(allowed)
             self.assertGreaterEqual(retry_after, 1)
-
             FakeClock.now += 1 / server.CLIENT_RATE
             self.assertEqual(limiter.allow("127.0.0.1"), (True, 0))
 
@@ -65,6 +64,63 @@ class RequestLimiterTests(unittest.TestCase):
             self.assertFalse(allowed)
             self.assertGreaterEqual(retry_after, 1)
 
+
+class YouTubeLookupTests(unittest.TestCase):
+    def setUp(self):
+        with server._youtube_cache_lock:
+            server._youtube_channel_cache.clear()
+            server._youtube_live_cache.clear()
+
+    def test_handle_uses_handle_lookup_and_caches_live_search(self):
+        responses = [
+            {"items": [{"id": "UC123"}]},
+            {"items": [{"id": {"videoId": "video123"}}]},
+            {"items": [{"id": "video123", "liveStreamingDetails": {"activeLiveChatId": "chat123"}}]},
+            {"items": [{"id": "video123", "liveStreamingDetails": {"activeLiveChatId": "chat123", "concurrentViewers": "27"}}]},
+        ]
+        calls = []
+
+        def fake_get(resource, params):
+            calls.append((resource, params))
+            return responses.pop(0)
+
+        with patch.object(server, "youtube_get", side_effect=fake_get), patch.object(server.time, "monotonic", return_value=100):
+            first = server.youtube_live_video("@streamer")
+            second = server.youtube_live_video("@streamer")
+
+        self.assertEqual(first["liveStreamingDetails"]["activeLiveChatId"], "chat123")
+        self.assertEqual(second["liveStreamingDetails"]["concurrentViewers"], "27")
+        self.assertEqual([call[0] for call in calls], ["channels", "search", "videos", "videos"])
+        self.assertEqual(calls[0][1]["forHandle"], "streamer")
+
+    def test_display_name_lookup_requires_exact_title(self):
+        with patch.object(server, "youtube_get", return_value={"items": [
+            {"id": {"channelId": "wrong"}, "snippet": {"title": "Streamer Clips"}},
+            {"id": {"channelId": "right"}, "snippet": {"title": "Streamer"}},
+        ]}) as api:
+            with patch.object(server.time, "monotonic", return_value=200):
+                self.assertIsNone(server.youtube_live_video("Streamer"))
+
+        self.assertEqual(api.call_args_list[0].args[0], "search")
+        self.assertEqual(server._youtube_channel_cache["streamer"], "right")
+
+    def test_youtube_chat_poll_interval_respects_daily_quota_floor(self):
+        self.assertEqual(server.YOUTUBE_CHAT_MIN_POLL_MS, 120000)
+        self.assertTrue(server.valid_youtube_channel("Café racers"))
+        self.assertFalse(server.valid_youtube_channel("bad\nchannel"))
+
+    def test_chat_endpoint_returns_platform_neutral_text_messages(self):
+        chat = {
+            "items": [{
+                "id": "message-id",
+                "snippet": {"type": "textMessageEvent", "textMessageDetails": {"messageText": "hello"}, "publishedAt": "2026-11-28T12:00:00Z"},
+                "authorDetails": {"channelId": "UC123", "displayName": "Viewer", "isChatModerator": True},
+            }],
+        }
+        messages = server.parse_youtube_chat(chat)
+        self.assertEqual(messages[0]["text"], "hello")
+        self.assertEqual(messages[0]["badges"], ["moderator"])
+        self.assertEqual(messages[0]["login"], "UC123")
 
 if __name__ == "__main__":
     unittest.main()

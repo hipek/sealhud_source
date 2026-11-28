@@ -3384,6 +3384,7 @@ export default class App extends React.Component<IProps> {
             onWheel={this.onWheel}
             settings={this.settings.twitchChat}
             channel={twitchChatConfig.channel}
+            youtubeChannel={twitchChatConfig.youtubeChannel}
             botLogins={twitchChatConfig.botLogins}
           />
         )}

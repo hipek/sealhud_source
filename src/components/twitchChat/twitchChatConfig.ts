@@ -5,7 +5,8 @@ import { dynamicTranslate as __ } from '../../translate';
 import {
 	DEFAULT_BOT_LOGINS,
 	parseBotList,
-	sanitizeChannel
+	sanitizeChannel,
+	sanitizeYoutubeChannel
 } from '../../lib/twitchChat';
 
 // Default widget entry, used for both `defaultsettings` and `settings` in App.
@@ -21,6 +22,10 @@ export function twitchChatDefaultSettings(): IWidgetSetting {
 		subSettings: {
 			twitchChannel: {
 				text: __('Change Twitch Channel'),
+				enabled: false
+			},
+		youtubeChannel: {
+				text: __('Change YouTube Channel'),
 				enabled: false
 			},
 			showViewers: {
@@ -67,6 +72,9 @@ class TwitchChatConfig {
 	);
 	@observable accessor channelDraft = '';
 	@observable accessor channelEdit = false;
+	@observable accessor youtubeChannel = sanitizeYoutubeChannel(localStorage.youtubeChannel || '');
+	@observable accessor youtubeChannelDraft = '';
+	@observable accessor youtubeChannelEdit = false;
 	@observable accessor botLogins: string[] = localStorage.twitchBotList
 		? parseBotList(localStorage.twitchBotList)
 		: DEFAULT_BOT_LOGINS;
@@ -100,6 +108,27 @@ class TwitchChatConfig {
 	};
 
 	@action
+	editYoutubeChannel = () => {
+		if (this.youtubeChannelEdit) return;
+		this.youtubeChannelDraft = this.youtubeChannel;
+		this.youtubeChannelEdit = true;
+	};
+
+	@action
+	setYoutubeChannelDraft = (value: string) => {
+		this.youtubeChannelDraft = value;
+	};
+
+	@action
+	commitYoutubeChannel = () => {
+		if (!this.youtubeChannelEdit) return false;
+		this.youtubeChannel = sanitizeYoutubeChannel(this.youtubeChannelDraft);
+		localStorage.youtubeChannel = this.youtubeChannel;
+		this.youtubeChannelEdit = false;
+		return true;
+	};
+
+	@action
 	editBotList = () => {
 		if (this.botListEdit) {
 			return;
@@ -126,6 +155,7 @@ class TwitchChatConfig {
 	@action
 	cancelEdits = () => {
 		this.channelEdit = false;
+		this.youtubeChannelEdit = false;
 		this.botListEdit = false;
 	};
 

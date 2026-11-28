@@ -16,6 +16,7 @@ import {
 	removeClearedMessage,
 	removeClearedUserMessages
 } from '../../lib/twitchChat';
+import { YouTubeChatClient } from '../../lib/youtubeChat';
 import { action, observable } from 'mobx';
 import { observer } from 'mobx-react';
 import _ from './../../translate';
@@ -25,6 +26,7 @@ import './twitchChat.scss';
 interface IProps extends React.HTMLAttributes<HTMLDivElement> {
 	settings: IWidgetSetting;
 	channel: string;
+	youtubeChannel: string;
 	botLogins: string[];
 }
 
@@ -38,6 +40,7 @@ const HISTORY_SAVE_DEBOUNCE_MS = 1000;
 const MOCK_MESSAGES: IChatMessage[] = [
 	{
 		id: 'mock1',
+		source: 'twitch',
 		login: 'bellof',
 		displayName: 'S_Bellof',
 		color: '#1E90FF',
@@ -47,6 +50,7 @@ const MOCK_MESSAGES: IChatMessage[] = [
 	},
 	{
 		id: 'mock2',
+		source: 'twitch',
 		login: 'senna',
 		displayName: 'Senna',
 		color: '#FF4500',
@@ -56,6 +60,7 @@ const MOCK_MESSAGES: IChatMessage[] = [
 	},
 	{
 		id: 'mock3',
+		source: 'twitch',
 		login: 'raceroom_fan',
 		displayName: 'raceroom_fan',
 		color: '',
@@ -99,8 +104,11 @@ export default class TwitchChat extends React.Component<IProps> {
 	@observable accessor connected = false;
 	@observable accessor viewers = 0;
 	@observable accessor live = false;
+	@observable accessor youtubeViewers: number | null = null;
+	@observable accessor youtubeLive = false;
 
 	client: TwitchChatClient | null = null;
+	youtubeClient: YouTubeChatClient | null = null;
 	pending: IChatMessage[] = [];
 	flushTimer: ReturnType<typeof setInterval> | null = null;
 	statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -119,7 +127,7 @@ export default class TwitchChat extends React.Component<IProps> {
 	}
 
 	componentDidUpdate(prevProps: IProps) {
-		if (prevProps.channel !== this.props.channel) {
+		if (prevProps.channel !== this.props.channel || prevProps.youtubeChannel !== this.props.youtubeChannel) {
 			this.stop();
 			this.start();
 			return;
@@ -155,24 +163,30 @@ export default class TwitchChat extends React.Component<IProps> {
 		this.messages = [];
 		this.viewers = 0;
 		this.live = false;
+		this.youtubeLive = false;
+		this.youtubeViewers = null;
 		const channel = sanitizeChannel(this.props.channel);
-		if (!channel) {
-			return;
-		}
+		const youtubeChannel = this.props.youtubeChannel;
 		const sub = this.props.settings.subSettings;
-		this.messages = this.loadHistory(channel);
-		this.client = new TwitchChatClient({
-			channel,
-			onMessage: this.onMessage,
-			onClearUser: this.onClearUser,
-			onClearMessage: this.onClearMessage,
-			onStatus: this.setConnected
-		});
-		this.client.hideBots = sub.hideBots.enabled;
-		this.client.showEmotes = sub.showEmotes.enabled;
-		this.client.botLogins = this.props.botLogins;
-		this.client.connect();
-		this.pollStatus();
+		const scope = this.historyScope(channel, youtubeChannel);
+		this.messages = this.loadHistory(scope);
+		if (channel && youtubeChannel && !this.messages.length) this.messages = this.loadHistory(channel);
+		if (channel) {
+			this.client = new TwitchChatClient({ channel, onMessage: this.onMessage, onClearUser: this.onClearUser, onClearMessage: this.onClearMessage, onStatus: this.setConnected });
+			this.client.hideBots = sub.hideBots.enabled;
+			this.client.showEmotes = sub.showEmotes.enabled;
+			this.client.botLogins = this.props.botLogins;
+			this.client.connect();
+			this.pollStatus();
+		}
+		if (youtubeChannel) {
+			this.youtubeClient = new YouTubeChatClient({ channel: youtubeChannel, onMessage: this.onMessage, onStatus: this.setYoutubeStatus });
+			this.youtubeClient.connect();
+		}
+	}
+
+	private historyScope(twitch: string, youtube: string) {
+		return youtube ? 'twitch:' + (twitch || '-') + '|youtube:' + youtube : twitch;
 	}
 
 	private loadHistory(channel: string): IChatMessage[] {
@@ -190,7 +204,7 @@ export default class TwitchChat extends React.Component<IProps> {
 	}
 
 	private saveHistory() {
-		const channel = sanitizeChannel(this.props.channel);
+		const channel = this.historyScope(sanitizeChannel(this.props.channel), this.props.youtubeChannel);
 		if (!channel) {
 			return;
 		}
@@ -229,13 +243,16 @@ export default class TwitchChat extends React.Component<IProps> {
 	};
 
 	private stop() {
+		this.statusRequest++;
 		if (this.client) {
 			this.client.close();
 			this.client = null;
 		}
+		if (this.youtubeClient) { this.youtubeClient.close(); this.youtubeClient = null; }
 	}
 
 	private onMessage = (msg: IChatMessage) => {
+		if (this.messages.some((existing) => existing.id === msg.id) || this.pending.some((existing) => existing.id === msg.id)) return;
 		this.pending.push(msg);
 		if (this.pending.length > this.maxMessages) {
 			this.pending.splice(0, this.pending.length - this.maxMessages);
@@ -247,22 +264,29 @@ export default class TwitchChat extends React.Component<IProps> {
 		if (login === null) {
 			this.pending = [];
 		} else {
-			this.pending = removeClearedUserMessages(this.pending, login);
+			this.pending = removeClearedUserMessages(this.pending, login, 'twitch');
 		}
-		this.messages = removeClearedUserMessages(this.messages, login);
+		this.messages = removeClearedUserMessages(this.messages, login, 'twitch');
 		this.flushHistorySave();
 	};
 
 	@action
 	private onClearMessage = (id: string) => {
-		this.pending = removeClearedMessage(this.pending, id);
-		this.messages = removeClearedMessage(this.messages, id);
+		this.pending = removeClearedMessage(this.pending, id, 'twitch');
+		this.messages = removeClearedMessage(this.messages, id, 'twitch');
 		this.flushHistorySave();
 	};
 
 	@action
 	private setConnected = (connected: boolean) => {
-		this.connected = connected;
+		this.connected = connected || !!this.youtubeClient;
+	};
+
+	@action
+	private setYoutubeStatus = (live: boolean, viewers: number | null) => {
+		this.youtubeLive = live;
+		this.youtubeViewers = viewers;
+		this.connected = true;
 	};
 
 	@action
@@ -279,7 +303,7 @@ export default class TwitchChat extends React.Component<IProps> {
 			return;
 		}
 		let next = this.pending.length
-			? this.messages.concat(this.pending)
+			? this.messages.concat(this.pending).sort((a, b) => a.time - b.time)
 			: this.messages;
 		this.pending = [];
 		if (fade) {
@@ -342,6 +366,9 @@ export default class TwitchChat extends React.Component<IProps> {
 				key={msg.id}
 				className={classNames('chatLine', { restored: msg.restored })}
 			>
+				<span className={'chatSource ' + msg.source} title={msg.source === 'youtube' ? 'YouTube' : 'Twitch'} aria-label={msg.source}>
+					{msg.source === 'youtube' ? '▶' : 'T'}
+				</span>
 				{showBadges &&
 					msg.badges.map((badge) =>
 						BADGE_LABELS[badge] ? (
@@ -392,25 +419,33 @@ export default class TwitchChat extends React.Component<IProps> {
 			>
 				<div className="accentBar" />
 				<div className="chatHeader">
-					<svg className="twitchGlyph" viewBox="0 0 24 24">
-						<path d="M4.3 3 3 6.4v13.2h4.6V22h2.6l2.4-2.4h3.6L21 14.8V3H4.3zm15 10.9-2.8 2.8H12l-2.4 2.4v-2.4H5.8V4.7h13.5v9.2zM16.6 8.1v4.7h-1.7V8.1h1.7zm-4.6 0v4.7h-1.7V8.1H12z" />
-					</svg>
+					{channel || !this.props.youtubeChannel ? (
+						<svg className="twitchGlyph" viewBox="0 0 24 24">
+							<path d="M4.3 3 3 6.4v13.2h4.6V22h2.6l2.4-2.4h3.6L21 14.8V3H4.3zm15 10.9-2.8 2.8H12l-2.4 2.4v-2.4H5.8V4.7h13.5v9.2zM16.6 8.1v4.7h-1.7V8.1h1.7zm-4.6 0v4.7h-1.7V8.1H12z" />
+						</svg>
+					) : <span className="youtubeGlyph">▶</span>}
 					<span className="chatChannel">
-						{channel ? `#${channel}` : showAllMode ? '#sealhud' : _('Twitch Chat')}
+						{[channel ? 'Twitch: #' + channel : '', this.props.youtubeChannel ? 'YouTube: ' + this.props.youtubeChannel : ''].filter(Boolean).join(' · ') || (showAllMode ? '#sealhud' : _('Twitch Chat'))}
 					</span>
 					<span
 						className={classNames('chatStatus', {
-							live: this.live || showAllMode
+							live: this.live || this.youtubeLive || showAllMode
 						})}
-						title={this.live || showAllMode ? 'LIVE' : 'Offline'}
+						title={this.live || this.youtubeLive || showAllMode ? 'LIVE' : 'Offline'}
 					/>
 					<span className="chatSpacer" />
-					{sub.showViewers.enabled && (
-						<span className="chatViewers">
+					{sub.showViewers.enabled && (channel || showAllMode) && (
+						<span className="chatViewers twitchCount" title="Twitch viewers">
 							<svg className="eyeIcon" viewBox="0 0 24 24">
 								<path d="M12 5C6.5 5 2.7 9.2 1.5 12c1.2 2.8 5 7 10.5 7s9.3-4.2 10.5-7C21.3 9.2 17.5 5 12 5zm0 11.5A4.5 4.5 0 1 1 12 7.5a4.5 4.5 0 0 1 0 9zm0-7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />
 							</svg>
 							{viewers.toLocaleString()}
+						</span>
+					)}
+					{sub.showViewers.enabled && this.props.youtubeChannel && (
+						<span className="chatViewers youtubeCount" title="YouTube viewers">
+							<span className="countSource youtube">▶</span>
+							{this.youtubeViewers === null ? '—' : this.youtubeViewers.toLocaleString()}
 						</span>
 					)}
 					{!isLocked && (
@@ -435,9 +470,9 @@ export default class TwitchChat extends React.Component<IProps> {
 					)}
 				</div>
 				<div className="chatBody">
-					{!channel && !showAllMode ? (
+					{!channel && !this.props.youtubeChannel && !showAllMode ? (
 						<div className="chatPlaceholder">
-							{_('Set Twitch channel in Settings')}
+							{_('Set Twitch or YouTube channel in Settings')}
 						</div>
 					) : channel && !this.connected && !messages.length ? (
 						<div className="chatPlaceholder">{_('Connecting…')}</div>

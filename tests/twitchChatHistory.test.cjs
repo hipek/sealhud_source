@@ -10,6 +10,7 @@ const {
 	removeClearedUserMessages,
 	serializeHistory
 } = jiti('../src/lib/twitchChat.ts');
+const { sanitizeYoutubeChannel } = jiti('../src/lib/twitchChat.ts');
 
 const now = 1_800_000_000_000;
 const options = {
@@ -22,6 +23,7 @@ const options = {
 function message(id, login, time = now, badges = []) {
 	return {
 		id,
+		source: 'twitch',
 		login,
 		displayName: login,
 		color: '',
@@ -57,6 +59,27 @@ test('rejects history saved for another channel', () => {
 	);
 });
 
+test('preserves platform source and restores legacy Twitch-only history', () => {
+	const youtube = message('youtube:abc', 'viewer');
+	youtube.source = 'youtube';
+	const restored = parseHistory(stored([youtube]), 'streamer', now, options);
+	assert.equal(restored[0].source, 'youtube');
+
+	const legacy = JSON.stringify({
+		v: 1,
+		channel: 'streamer',
+		savedAt: now,
+		messages: [{ ...message('legacy', 'viewer'), source: undefined }]
+	});
+	assert.equal(parseHistory(legacy, 'streamer', now, options)[0].source, 'twitch');
+});
+
+test('sanitizes YouTube channel handles and names', () => {
+	assert.equal(sanitizeYoutubeChannel('  @SealHud  '), '@SealHud');
+	assert.equal(sanitizeYoutubeChannel('Café racers'), 'Café racers');
+	assert.equal(sanitizeYoutubeChannel('bad\nchannel'), '');
+});
+
 test('filters bot logins and bot badges when restoring', () => {
 	const history = parseHistory(
 		stored([
@@ -78,4 +101,13 @@ test('removes cleared user and message entries, including full chat clear', () =
 	assert.deepEqual(removeClearedUserMessages(messages, 'VIEWER').map((item) => item.id), ['two']);
 	assert.deepEqual(removeClearedUserMessages(messages, null), []);
 	assert.deepEqual(removeClearedMessage(messages, 'one').map((item) => item.id), ['two']);
+});
+
+test('Twitch moderation clears leave YouTube messages untouched', () => {
+	const twitch = message('twitch-one', 'viewer');
+	const youtube = message('youtube:two', 'viewer');
+	youtube.source = 'youtube';
+	assert.deepEqual(removeClearedUserMessages([twitch, youtube], null, 'twitch'), [youtube]);
+	assert.deepEqual(removeClearedUserMessages([twitch, youtube], 'viewer', 'twitch'), [youtube]);
+	assert.deepEqual(removeClearedMessage([twitch, youtube], 'twitch-one', 'twitch'), [youtube]);
 });

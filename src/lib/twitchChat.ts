@@ -32,8 +32,11 @@ export type ChatFragment =
 	| { type: 'text'; text: string }
 	| { type: 'emote'; id: string; alt: string; url: string };
 
+export type ChatSource = 'twitch' | 'youtube';
+
 export interface IChatMessage {
 	id: string;
+	source: ChatSource;
 	login: string;
 	displayName: string;
 	color: string;
@@ -54,6 +57,13 @@ export interface IIrcLine {
 export function sanitizeChannel(value: string): string {
 	const channel = (value || '').trim().replace(/^#/, '').toLowerCase();
 	return LOGIN_RE.test(channel) ? channel : '';
+}
+
+export function sanitizeYoutubeChannel(value: string): string {
+	const channel = (value || '').trim();
+	return channel.length <= 100 && channel && !/[\u0000-\u001f\u007f]/.test(channel)
+		? channel
+		: '';
 }
 
 export function parseBotList(text: string): string[] {
@@ -247,7 +257,7 @@ export function fetchStreamStatus(
 // --- Chat history kept across HUD page reloads (e.g. session changes) ---
 
 export const HISTORY_TTL_MS = 10 * 60 * 1000;
-const HISTORY_VERSION = 1;
+const HISTORY_VERSION = 2;
 const HISTORY_LOGIN_RE = /^[a-z0-9_]{1,25}$/;
 const HISTORY_BADGE_RE = /^[a-z0-9_-]{1,50}$/;
 const HISTORY_COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -267,20 +277,30 @@ export interface IHistoryOptions {
 
 export function removeClearedUserMessages(
 	messages: IChatMessage[],
-	login: string | null
+	login: string | null,
+	source?: ChatSource
 ): IChatMessage[] {
 	if (login === null) {
-		return [];
+		return source ? messages.filter((message) => message.source !== source) : [];
 	}
 	const cleanLogin = login.toLowerCase();
-	return messages.filter((message) => message.login !== cleanLogin);
+	return messages.filter((message) =>
+		source
+			? message.source !== source || message.login !== cleanLogin
+			: message.login !== cleanLogin
+	);
 }
 
 export function removeClearedMessage(
 	messages: IChatMessage[],
-	id: string
+	id: string,
+	source?: ChatSource
 ): IChatMessage[] {
-	return messages.filter((message) => message.id !== id);
+	return messages.filter((message) =>
+		source
+			? message.source !== source || message.id !== id
+			: message.id !== id
+	);
 }
 
 export function serializeHistory(
@@ -294,6 +314,7 @@ export function serializeHistory(
 		savedAt: now,
 		messages: messages.map((m) => ({
 			id: m.id,
+			source: m.source || 'twitch',
 			login: m.login,
 			displayName: m.displayName,
 			color: m.color,
@@ -355,7 +376,9 @@ function parseHistoryMessage(
 					typeof b === 'string' && HISTORY_BADGE_RE.test(b)
 			)
 		: [];
+	const source: ChatSource = value.source === 'youtube' ? 'youtube' : 'twitch';
 	if (
+		source === 'twitch' &&
 		options.hideBots &&
 		isBot(
 			value.login,
@@ -375,6 +398,7 @@ function parseHistoryMessage(
 	}
 	return {
 		id: value.id,
+		source,
 		login: value.login,
 		displayName:
 			typeof value.displayName === 'string' &&
@@ -400,7 +424,7 @@ export function parseHistory(
 	now: number,
 	options: IHistoryOptions
 ): IChatMessage[] {
-	const clean = sanitizeChannel(channel);
+	const clean = channel;
 	if (!raw || !clean) {
 		return [];
 	}
@@ -412,7 +436,7 @@ export function parseHistory(
 	}
 	if (
 		!isObject(data) ||
-		data.v !== HISTORY_VERSION ||
+		(data.v !== HISTORY_VERSION && data.v !== 1) ||
 		data.channel !== clean ||
 		typeof data.savedAt !== 'number' ||
 		now - data.savedAt > HISTORY_TTL_MS ||
@@ -549,6 +573,7 @@ export class TwitchChatClient {
 		}
 		this.options.onMessage({
 			id: msg.tags.id || `${Date.now()}-${Math.random()}`,
+			source: 'twitch',
 			login,
 			displayName: msg.tags['display-name'] || login,
 			color: msg.tags.color || '',
