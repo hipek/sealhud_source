@@ -42,6 +42,26 @@ SealHUD can show the live chat of a Twitch channel, plus its viewer count, right
 
 The channel is shared by all three layouts. Messages from common bots (Nightbot, StreamElements, …) are hidden by default; use **Edit Bot List** to change which accounts are hidden.
 
+### Twitch viewer count proxy
+
+The optional backend at `http://localhost:8334/api/twitch/viewers?channel=CHANNEL` reads the viewer count from Twitch Helix. It returns `{"channel":"CHANNEL","viewer_count":N}`; offline channels return zero. The proxy obtains an app access token with Twitch's client credentials flow and refreshes it automatically before expiry. No refresh token needed.
+
+Create a Twitch application, copy `.env.example` to `.env`, and set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. Keep `.env` private and run `docker compose up --build twitch-proxy`. The credentials stay in the backend container and never go to the HUD. `/health` reports service health; `/api/twitch/viewers` returns a clear error if credentials are missing or Twitch is unavailable.
+
+#### Windows without Docker
+
+Install Python 3.13 or 3.14 from [python.org](https://www.python.org/downloads/windows/). The proxy uses Python's standard library, so no packages or `pip install` steps are needed. During installation, enable the Python Launcher (`py`) or add Python to `PATH`.
+
+In PowerShell, from the SealHUD repository folder, set the Twitch application credentials and start the proxy:
+
+```powershell
+$env:TWITCH_CLIENT_ID = "your_twitch_application_client_id"
+$env:TWITCH_CLIENT_SECRET = "your_twitch_application_client_secret"
+.\twitch_proxy.bat
+```
+
+The batch file selects Python 3.14 first, then 3.13, using the Python Launcher or a matching `python` on `PATH`. It starts the server in that console; keep the window open while using it. Set `PORT` before launch to change the port; default is `8000` (Docker maps its port to host port `8334`). Check `http://localhost:8000/health` and `http://localhost:8000/api/twitch/viewers?channel=CHANNEL`. Environment variables set this way last only for that PowerShell window and its child processes.
+
 ---
 
 ## 📦 Building Artifacts

@@ -4,3 +4,4 @@ dist
 !.artifacts/.gitkeep
 .plans/
 .worktrees/
+.env
